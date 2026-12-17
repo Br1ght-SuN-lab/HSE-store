@@ -1,0 +1,73 @@
+{
+  "info": {
+    "name": "ВышМаркет — ДЗ-4",
+    "description": "Запустите docker compose up --build -d, затем запросы по порядку. Создание заказа возвращает NEW; статусы FINISHED/CANCELLED появляются асинхронно.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {"key": "baseUrl", "value": "http://localhost:8080"},
+    {"key": "userId", "value": ""},
+    {"key": "orderId", "value": ""},
+    {"key": "failedOrderId", "value": ""}
+  ],
+  "item": [
+    {
+      "name": "1. Gateway доступен",
+      "request": {"method": "GET", "url": "{{baseUrl}}/health"},
+      "event": [{"listen": "test", "script": {"type": "text/javascript", "exec": ["pm.test('Gateway отвечает', () => pm.response.to.have.status(200));"]}}]
+    },
+    {
+      "name": "2. Создать счёт",
+      "event": [
+        {"listen": "prerequest", "script": {"type": "text/javascript", "exec": ["pm.collectionVariables.set('userId', 'student_' + Date.now());"]}},
+        {"listen": "test", "script": {"type": "text/javascript", "exec": ["pm.test('Счёт создан с нулевым балансом', () => { pm.response.to.have.status(201); pm.expect(pm.response.json().balance_kopecks).to.eql(0); });"]}}
+      ],
+      "request": {"method": "POST", "url": "{{baseUrl}}/accounts", "header": [{"key": "X-User-ID", "value": "{{userId}}"}]}
+    },
+    {
+      "name": "3. Пополнить счёт на 1000 копеек",
+      "request": {"method": "POST", "url": "{{baseUrl}}/accounts/topups", "header": [{"key": "X-User-ID", "value": "{{userId}}"}, {"key": "Content-Type", "value": "application/json"}], "body": {"mode": "raw", "raw": "{\"amount_kopecks\":1000}"}},
+      "event": [{"listen": "test", "script": {"type": "text/javascript", "exec": ["pm.test('Баланс равен 1000', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().balance_kopecks).to.eql(1000); });"]}}]
+    },
+    {
+      "name": "4. Посмотреть баланс",
+      "request": {"method": "GET", "url": "{{baseUrl}}/accounts/balance", "header": [{"key": "X-User-ID", "value": "{{userId}}"}]},
+      "event": [{"listen": "test", "script": {"type": "text/javascript", "exec": ["pm.test('Баланс 1000', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().balance_kopecks).to.eql(1000); });"]}}]
+    },
+    {
+      "name": "5. Создать заказ на 700 копеек",
+      "request": {"method": "POST", "url": "{{baseUrl}}/orders", "header": [{"key": "X-User-ID", "value": "{{userId}}"}, {"key": "Content-Type", "value": "application/json"}], "body": {"mode": "raw", "raw": "{\"amount_kopecks\":700,\"description\":\"Кружка ВышМаркета\"}"}},
+      "event": [{"listen": "test", "script": {"type": "text/javascript", "exec": ["pm.test('Заказ NEW', () => { pm.response.to.have.status(201); pm.expect(pm.response.json().status).to.eql('NEW'); });", "pm.collectionVariables.set('orderId', pm.response.json().id);"]}}]
+    },
+    {
+      "name": "6. Статус первого заказа",
+      "request": {"method": "GET", "url": "{{baseUrl}}/orders/{{orderId}}", "header": [{"key": "X-User-ID", "value": "{{userId}}"}]},
+      "event": [{"listen": "test", "script": {"type": "text/javascript", "exec": ["pm.test('Заказ доступен владельцу', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('orderId')); });", "pm.test('NEW или FINISHED (оплата асинхронна)', () => pm.expect(['NEW','FINISHED']).to.include(pm.response.json().status));"]}}]
+    },
+    {
+      "name": "7. Создать заказ на 500 копеек",
+      "request": {"method": "POST", "url": "{{baseUrl}}/orders", "header": [{"key": "X-User-ID", "value": "{{userId}}"}, {"key": "Content-Type", "value": "application/json"}], "body": {"mode": "raw", "raw": "{\"amount_kopecks\":500,\"description\":\"Худи ВышМаркета\"}"}},
+      "event": [{"listen": "test", "script": {"type": "text/javascript", "exec": ["pm.test('Вторая оплата запущена асинхронно', () => { pm.response.to.have.status(201); pm.expect(pm.response.json().status).to.eql('NEW'); });", "pm.collectionVariables.set('failedOrderId', pm.response.json().id);"]}}]
+    },
+    {
+      "name": "8. Список заказов",
+      "request": {"method": "GET", "url": "{{baseUrl}}/orders", "header": [{"key": "X-User-ID", "value": "{{userId}}"}]},
+      "event": [{"listen": "test", "script": {"type": "text/javascript", "exec": ["pm.test('В списке оба заказа', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().map(x => x.id)).to.include.members([pm.collectionVariables.get('orderId'), pm.collectionVariables.get('failedOrderId')]); });"]}}]
+    },
+    {
+      "name": "9. Статус второго заказа (повторяйте до CANCELLED)",
+      "request": {"method": "GET", "url": "{{baseUrl}}/orders/{{failedOrderId}}", "header": [{"key": "X-User-ID", "value": "{{userId}}"}]},
+      "event": [{"listen": "test", "script": {"type": "text/javascript", "exec": ["pm.test('Заказ доступен', () => pm.response.to.have.status(200));", "pm.test('NEW или CANCELLED', () => pm.expect(['NEW','CANCELLED']).to.include(pm.response.json().status));"]}}]
+    },
+    {
+      "name": "10. Баланс после обработки (повторяйте до 300)",
+      "request": {"method": "GET", "url": "{{baseUrl}}/accounts/balance", "header": [{"key": "X-User-ID", "value": "{{userId}}"}]},
+      "event": [{"listen": "test", "script": {"type": "text/javascript", "exec": ["pm.test('Баланс ещё 1000 или уже 300', () => { pm.response.to.have.status(200); pm.expect([1000,300]).to.include(pm.response.json().balance_kopecks); });"]}}]
+    },
+    {
+      "name": "11. Отрицательная сумма отклоняется",
+      "request": {"method": "POST", "url": "{{baseUrl}}/accounts/topups", "header": [{"key": "X-User-ID", "value": "{{userId}}"}, {"key": "Content-Type", "value": "application/json"}], "body": {"mode": "raw", "raw": "{\"amount_kopecks\":-1}"}},
+      "event": [{"listen": "test", "script": {"type": "text/javascript", "exec": ["pm.test('Нельзя пополнить отрицательной суммой', () => pm.response.to.have.status(400));"]}}]
+    }
+  ]
+}
